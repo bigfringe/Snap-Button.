@@ -137,10 +137,21 @@ class MainActivity : AppCompatActivity() {
         startActivityForResult(intent, requestCustomPhoto)
     }
 
+    private var audioAsked = false
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7003) begin()
+    }
+
     private fun begin() {
         if (!Settings.canDrawOverlays(this)) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             Toast.makeText(this, "Allow display over other apps, return here, then tap Start again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED && !audioAsked) {
+            audioAsked = true
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7003)
             return
         }
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
