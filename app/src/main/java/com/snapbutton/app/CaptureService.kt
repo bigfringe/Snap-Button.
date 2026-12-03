@@ -74,10 +74,16 @@ class CaptureService : Service() {
         super.onCreate()
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("snap", "Snap Button", NotificationManager.IMPORTANCE_LOW))
-        startForeground(11, Notification.Builder(this, "snap")
+        val notification = Notification.Builder(this, "snap")
             .setContentTitle("Snap Button is active")
             .setContentText("Tap to capture. Hold for 2.5 seconds to change the button.")
-            .setSmallIcon(android.R.drawable.ic_menu_camera).build())
+            .setSmallIcon(android.R.drawable.ic_menu_camera).build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                (if (mic && Build.VERSION.SDK_INT >= 30) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+            startForeground(11, notification, types)
+        } else startForeground(11, notification)
         cameraSound.load(MediaActionSound.SHUTTER_CLICK)
         registerCustomPhotoReceiver()
         tts = TextToSpeech(this) { status ->
@@ -469,8 +475,15 @@ class CaptureService : Service() {
         val file = java.io.File.createTempFile("snap_video_", ".mp4", cacheDir)
         val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this) else @Suppress("DEPRECATION") android.media.MediaRecorder()
         try {
+            val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (mic) r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
             r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
             r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            if (mic) {
+                r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                r.setAudioSamplingRate(44100)
+                r.setAudioEncodingBitRate(128000)
+            }
             r.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264)
             r.setVideoSize(width, height)
             r.setVideoFrameRate(30)
