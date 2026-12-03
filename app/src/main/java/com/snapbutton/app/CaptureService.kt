@@ -24,6 +24,17 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 class CaptureService : Service() {
+    private var videoButton: ImageView? = null
+    private var recorder: android.media.MediaRecorder? = null
+    private var videoFile: java.io.File? = null
+    private var recordingStarted = 0L
+    private val blinkVideo = object : Runnable {
+        override fun run() {
+            if (recorder == null) return
+            videoButton?.alpha = if (videoButton?.alpha == 1f) 0.45f else 1f
+            handler.postDelayed(this, 500)
+        }
+    }
     private lateinit var wm: WindowManager
     private lateinit var eye: ImageView
     private lateinit var buttonContainer: FrameLayout
@@ -163,6 +174,16 @@ class CaptureService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.BOTTOM or Gravity.END; x = 0; y = 0 }
         wm.addView(buttonContainer, p)
+        videoButton = ImageView(this).apply {
+            setImageResource(R.drawable.snap_video)
+            contentDescription = "Start screen recording"
+            setOnClickListener { if (recorder == null) startVideo() else stopVideo() }
+        }
+        wm.addView(videoButton, WindowManager.LayoutParams(
+            size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_SECURE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.BOTTOM or Gravity.START })
     }
 
     private fun applyDesign(index: Int) {
@@ -429,7 +450,77 @@ class CaptureService : Service() {
         wm.addView(box, params)
     }
 
+    private fun startVideo() {
+        val display = virtualDisplay ?: return
+        val m = resources.displayMetrics
+        val file = java.io.File.createTempFile("snap_video_", ".mp4", cacheDir)
+        val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this) else @Suppress("DEPRECATION") android.media.MediaRecorder()
+        try {
+            r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
+            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            r.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264)
+            r.setVideoSize(m.widthPixels / 2 * 2, m.heightPixels / 2 * 2)
+            r.setVideoFrameRate(30)
+            r.setVideoEncodingBitRate(6000000)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            display.surface = r.surface
+            r.start()
+            recorder = r
+            videoFile = file
+            recordingStarted = SystemClock.elapsedRealtime()
+            videoButton?.contentDescription = "Stop screen recording"
+            videoButton?.setColorFilter(Color.RED)
+            handler.post(blinkVideo)
+        } catch (e: Exception) {
+            runCatching { display.surface = reader?.surface }
+            runCatching { r.release() }
+            file.delete()
+            Toast.makeText(this, "Unable to start recording", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopVideo() {
+        val r = recorder ?: return
+        recorder = null
+        handler.removeCallbacks(blinkVideo)
+        videoButton?.alpha = 1f
+        videoButton?.clearColorFilter()
+        videoButton?.contentDescription = "Start screen recording"
+        val valid = runCatching { r.stop() }.isSuccess
+        runCatching { virtualDisplay?.surface = reader?.surface }
+        runCatching { r.release() }
+        val file = videoFile
+        videoFile = null
+        if (file != null && valid) {
+            var uri: Uri? = null
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, "Snap_" + System.currentTimeMillis() + ".mp4")
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Snapshot")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+                val destination = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw java.io.IOException("Cannot create video")
+                uri = destination
+                val out = contentResolver.openOutputStream(destination) ?: throw java.io.IOException("Cannot open video")
+                out.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+                contentResolver.update(destination, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                Toast.makeText(this, "Video saved", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                uri?.let { runCatching { contentResolver.delete(it, null, null) } }
+                Toast.makeText(this, "Video save failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+        file?.delete()
+    }
+
     private fun takeSnap() {
+        if (recorder != null) {
+            Toast.makeText(this, "Stop recording before taking a screenshot", Toast.LENGTH_SHORT).show()
+            return
+        }
         val r = reader ?: return
         while (true) { val old = r.acquireLatestImage() ?: break; old.close() }
         handler.postDelayed({
@@ -521,6 +612,8 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        stopVideo()
+        videoButton?.let { runCatching { wm.removeView(it) } }
         if (photoReceiverRegistered) runCatching { unregisterReceiver(customPhotoChangedReceiver) }
         closeDesignBoard()
         if (::buttonContainer.isInitialized) runCatching { wm.removeView(buttonContainer) }
