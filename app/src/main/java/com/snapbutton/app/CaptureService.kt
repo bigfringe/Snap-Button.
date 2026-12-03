@@ -181,7 +181,7 @@ class CaptureService : Service() {
         }
         wm.addView(videoButton, WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.BOTTOM or Gravity.START })
     }
@@ -470,10 +470,9 @@ class CaptureService : Service() {
             r.setVideoEncodingBitRate(6000000)
             r.setOutputFile(file.absolutePath)
             r.prepare()
-            display.surface = null
-            display.resize(width, height, m.densityDpi)
-            display.surface = r.surface
             r.start()
+            display.surface = r.surface
+            display.resize(width, height, m.densityDpi)
             recorder = r
             videoFile = file
             recordingStarted = SystemClock.elapsedRealtime()
