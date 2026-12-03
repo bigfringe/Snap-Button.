@@ -184,7 +184,10 @@ class CaptureService : Service() {
         ).apply { gravity = Gravity.BOTTOM or Gravity.END; x = 0; y = 0 }
         wm.addView(buttonContainer, p)
         videoButton = ImageView(this).apply {
-            setImageResource(R.drawable.snap_video)
+            val source = BitmapFactory.decodeResource(resources, R.drawable.recording_gold)
+            val side = minOf(source.width, source.height)
+            val crop = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
+            setImageBitmap(Bitmap.createScaledBitmap(crop, 240, 240, true))
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.BLACK) }
             clipToOutline = true
