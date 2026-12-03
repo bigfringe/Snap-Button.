@@ -451,19 +451,27 @@ class CaptureService : Service() {
     }
 
     private fun startVideo() {
-        val display = virtualDisplay ?: return
+        val display = virtualDisplay ?: run {
+            Toast.makeText(this, "Open Snap Button and enable screen capture first", Toast.LENGTH_LONG).show()
+            return
+        }
         val m = resources.displayMetrics
+        val scale = minOf(1.0, 1280.0 / maxOf(m.widthPixels, m.heightPixels))
+        val width = ((m.widthPixels * scale).toInt() / 16 * 16).coerceAtLeast(16)
+        val height = ((m.heightPixels * scale).toInt() / 16 * 16).coerceAtLeast(16)
         val file = java.io.File.createTempFile("snap_video_", ".mp4", cacheDir)
         val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this) else @Suppress("DEPRECATION") android.media.MediaRecorder()
         try {
             r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
             r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
             r.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264)
-            r.setVideoSize(m.widthPixels / 2 * 2, m.heightPixels / 2 * 2)
+            r.setVideoSize(width, height)
             r.setVideoFrameRate(30)
             r.setVideoEncodingBitRate(6000000)
             r.setOutputFile(file.absolutePath)
             r.prepare()
+            display.surface = null
+            display.resize(width, height, m.densityDpi)
             display.surface = r.surface
             r.start()
             recorder = r
@@ -473,10 +481,11 @@ class CaptureService : Service() {
             videoButton?.setColorFilter(Color.RED)
             handler.post(blinkVideo)
         } catch (e: Exception) {
-            runCatching { display.surface = reader?.surface }
+            runCatching { display.surface = null; display.resize(m.widthPixels, m.heightPixels, m.densityDpi); display.surface = reader?.surface }
             runCatching { r.release() }
             file.delete()
-            Toast.makeText(this, "Unable to start recording", Toast.LENGTH_SHORT).show()
+            android.util.Log.e("SnapVideo", "Recording start failed", e)
+            Toast.makeText(this, "Recording failed: " + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -488,7 +497,12 @@ class CaptureService : Service() {
         videoButton?.clearColorFilter()
         videoButton?.contentDescription = "Start screen recording"
         val valid = runCatching { r.stop() }.isSuccess
-        runCatching { virtualDisplay?.surface = reader?.surface }
+        runCatching {
+            val m = resources.displayMetrics
+            virtualDisplay?.surface = null
+            virtualDisplay?.resize(m.widthPixels, m.heightPixels, m.densityDpi)
+            virtualDisplay?.surface = reader?.surface
+        }
         runCatching { r.release() }
         val file = videoFile
         videoFile = null
@@ -513,6 +527,7 @@ class CaptureService : Service() {
                 Toast.makeText(this, "Video save failed", Toast.LENGTH_SHORT).show()
             }
         }
+        if (!valid) Toast.makeText(this, "Recording too short or encoder failed", Toast.LENGTH_LONG).show()
         file?.delete()
     }
 
