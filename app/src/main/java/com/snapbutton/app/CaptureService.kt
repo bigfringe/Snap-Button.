@@ -179,6 +179,10 @@ class CaptureService : Service() {
         wm.addView(buttonContainer, p)
         videoButton = ImageView(this).apply {
             setImageResource(R.drawable.snap_video)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.BLACK) }
+            clipToOutline = true
+            outlineProvider = ViewOutlineProvider.BACKGROUND
             contentDescription = "Start screen recording"
             setOnClickListener { if (recorder == null) startVideo() else stopVideo() }
         }
