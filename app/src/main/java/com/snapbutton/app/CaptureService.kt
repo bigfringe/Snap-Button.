@@ -110,6 +110,9 @@ class CaptureService : Service() {
     private fun createCaptureDisplay() {
         val m = resources.displayMetrics
         reader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 3)
+        reader?.setOnImageAvailableListener({ source ->
+            if (!snapPending) runCatching { source.acquireLatestImage()?.close() }
+        }, handler)
         virtualDisplay = projection?.createVirtualDisplay(
             "SnapButton", m.widthPixels, m.heightPixels, m.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, handler
@@ -530,13 +533,17 @@ class CaptureService : Service() {
         file?.delete()
     }
 
+    private var snapPending = false
+
     private fun takeSnap() {
         if (recorder != null) {
             Toast.makeText(this, "Stop recording before taking a screenshot", Toast.LENGTH_SHORT).show()
             return
         }
         val r = reader ?: return
-        while (true) { val old = r.acquireLatestImage() ?: break; old.close() }
+        if (snapPending) return
+        snapPending = true
+        runCatching { r.acquireLatestImage()?.close() }
         handler.postDelayed({
             buttonContainer.visibility = View.INVISIBLE
             handler.postDelayed({ if (::buttonContainer.isInitialized && buttonContainer.isAttachedToWindow) buttonContainer.visibility = View.VISIBLE }, 1200)
@@ -548,18 +555,20 @@ class CaptureService : Service() {
         val image = reader?.acquireLatestImage()
         if (image == null) {
             if (attempt < 10) handler.postDelayed({ captureNewest(attempt + 1) }, 50)
-            else { buttonContainer.visibility = View.VISIBLE; Toast.makeText(this, "Try again", Toast.LENGTH_SHORT).show() }
+            else { snapPending = false; buttonContainer.visibility = View.VISIBLE; Toast.makeText(this, "Try again", Toast.LENGTH_SHORT).show() }
             return
         }
-        val m = resources.displayMetrics
+        val width = image.width
+        val height = image.height
         val plane = image.planes[0]
         val pixel = plane.pixelStride
         val row = plane.rowStride
-        val raw = Bitmap.createBitmap(m.widthPixels + (row - pixel * m.widthPixels) / pixel, m.heightPixels, Bitmap.Config.ARGB_8888)
+        val raw = Bitmap.createBitmap(width + (row - pixel * width) / pixel, height, Bitmap.Config.ARGB_8888)
         raw.copyPixelsFromBuffer(plane.buffer)
         image.close()
-        val bmp = Bitmap.createBitmap(raw, 0, 0, m.widthPixels, m.heightPixels)
-        raw.recycle()
+        val bmp = Bitmap.createBitmap(raw, 0, 0, width, height)
+        if (raw !== bmp) raw.recycle()
+        snapPending = false
         save(bmp)
         buttonContainer.visibility = View.VISIBLE
     }
@@ -626,6 +635,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         stopVideo()
         videoButton?.let { runCatching { wm.removeView(it) } }
         if (photoReceiverRegistered) runCatching { unregisterReceiver(customPhotoChangedReceiver) }
