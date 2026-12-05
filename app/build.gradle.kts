@@ -7,3 +7,12 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies { implementation("androidx.core:core-ktx:1.15.0"); implementation("androidx.appcompat:appcompat:1.7.0") }
+
+
+val prepareLaunchEye by tasks.registering(Copy::class) {
+    from(rootProject.file("Think_Atlas_Closing_Eye.mp4"))
+    into(layout.buildDirectory.dir("generated/launchEye/res/raw"))
+    rename { "think_atlas_closing_eye.mp4" }
+}
+android.sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/launchEye/res"))
+tasks.named("preBuild").configure { dependsOn(prepareLaunchEye) }
