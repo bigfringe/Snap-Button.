@@ -101,31 +101,34 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("chooseCustomPhoto", false)) chooseCustomPhoto()
     }
 
-    @Suppress("DEPRECATION")
     private fun showLaunchEye() {
-        val movie = resources.openRawResource(R.raw.think_atlas).use {
-            android.graphics.Movie.decodeStream(it)
-        } ?: return
-        val frame = findViewById<android.widget.FrameLayout>(android.R.id.content)
-        val eye = object : android.view.View(this) {
-            val started = android.os.SystemClock.uptimeMillis()
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                canvas.drawColor(android.graphics.Color.BLACK)
-                val scale = minOf(width.toFloat() / movie.width(), height.toFloat() / movie.height())
-                canvas.save()
-                canvas.translate((width - scale * movie.width()) / 2, (height - scale * movie.height()) / 2)
-                canvas.scale(scale, scale)
-                movie.setTime(((android.os.SystemClock.uptimeMillis() - started) % movie.duration().coerceAtLeast(1)).toInt())
-                movie.draw(canvas, 0f, 0f)
-                canvas.restore()
-                postInvalidateOnAnimation()
-            }
+        val frame = findViewById<FrameLayout>(android.R.id.content)
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isClickable = true
+            contentDescription = "Think Atlas opening sequence"
         }
-        eye.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-        eye.contentDescription = "Think Atlas"
-        eye.isClickable = true
-        frame.addView(eye, android.widget.FrameLayout.LayoutParams(-1, -1))
-        eye.postDelayed({ frame.removeView(eye) }, 4000)
+        val video = VideoView(this)
+        overlay.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        var finished = false
+        fun finishEye() {
+            if (finished) return
+            finished = true
+            overlay.animate().alpha(0f).setDuration(450).withEndAction {
+                video.stopPlayback()
+                frame.removeView(overlay)
+            }.start()
+        }
+        video.setOnPreparedListener { player ->
+            player.isLooping = false
+            player.setVolume(0f, 0f)
+            video.start()
+        }
+        video.setOnCompletionListener { finishEye() }
+        video.setOnErrorListener { _, _, _ -> finishEye(); true }
+        video.setVideoURI(Uri.parse("android.resource://$packageName/${R.raw.think_atlas_closing_eye}"))
+        overlay.postDelayed({ finishEye() }, 12000)
     }
 
     private fun chooseCustomPhoto() {
