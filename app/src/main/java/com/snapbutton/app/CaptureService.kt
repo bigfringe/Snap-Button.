@@ -205,7 +205,7 @@ class CaptureService : Service() {
             clipToOutline = true
             outlineProvider = ViewOutlineProvider.BACKGROUND
             contentDescription = "Start screen recording"
-            setOnClickListener { if (recorder == null) startVideo() else stopVideo() }
+            setOnClickListener { if (!snapPending) { if (recorder == null) startVideo() else stopVideo() } }
         }
         wm.addView(videoButton, WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -578,16 +578,22 @@ class CaptureService : Service() {
         runCatching { r.acquireLatestImage()?.close() }
         handler.postDelayed({
             buttonContainer.visibility = View.INVISIBLE
-            handler.postDelayed({ if (::buttonContainer.isInitialized && buttonContainer.isAttachedToWindow) buttonContainer.visibility = View.VISIBLE }, 1200)
+            videoButton?.visibility = View.INVISIBLE
+            handler.postDelayed({ restoreControls() }, 1200)
             handler.postDelayed({ captureNewest(0) }, 120)
         }, 120)
+    }
+
+    private fun restoreControls() {
+        buttonContainer.visibility = View.VISIBLE
+        videoButton?.visibility = View.VISIBLE
     }
 
     private fun captureNewest(attempt: Int) {
         val image = reader?.acquireLatestImage()
         if (image == null) {
             if (attempt < 10) handler.postDelayed({ captureNewest(attempt + 1) }, 50)
-            else { snapPending = false; buttonContainer.visibility = View.VISIBLE; Toast.makeText(this, "Try again", Toast.LENGTH_SHORT).show() }
+            else { snapPending = false; restoreControls(); Toast.makeText(this, "Try again", Toast.LENGTH_SHORT).show() }
             return
         }
         val width = image.width
@@ -601,8 +607,8 @@ class CaptureService : Service() {
         val bmp = Bitmap.createBitmap(raw, 0, 0, width, height)
         if (raw !== bmp) raw.recycle()
         snapPending = false
+        restoreControls()
         save(bmp)
-        buttonContainer.visibility = View.VISIBLE
     }
 
     private fun save(bitmap: Bitmap) {

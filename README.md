@@ -1,16 +1,23 @@
-# Snap-Button
+# Snap Button
 
-Android floating screenshot button redesign.
+Android screenshot and screen recording utility for Android 10 and later. Package `com.snapbutton.app`. Version 1.0 (1).
 
-## UI
-- Round gold eye is the floating snapshot control.
-- Eye gently blinks/moves while idle.
-- Pressing the eye gives a clear blink/close response.
-- Control sits at the bottom-right while remaining inside Android safe bounds.
+## Capture
 
-## Snapshot behaviour
-- Tap eye to capture the screen using Android MediaProjection.
-- Play a classic camera shutter sound when a capture succeeds.
-- Keep the overlay available above other apps while capture permission is active.
+1. Choose whether videos should include microphone audio. The default is silent.
+2. Tap Start Snap Button. Allow the overlay, return to the app and tap Start again. Review Android's capture prompt.
+3. Tap the floating image for a PNG in Pictures/Screenshots. Hold it for 2.5 seconds to change its design. The video button starts and stops an MP4 recording in Movies/Snapshot.
+4. Reopen the app to stop the session. Stop before changing audio settings.
 
-The Android project source and generated eye animation assets will be added next.
+## Release build
+
+Use JDK 17, Gradle 8.11.1 and Android SDK 36. Run `gradle :app:testReleaseUnitTest :app:lintRelease :app:bundleRelease`. The APK workflow builds a debug APK for device tests. The release workflow checks an unsigned bundle. Neither publishes to a store.
+
+For local signing, set SNAP_KEYSTORE to the absolute path of the authorised upload keystore outside this checkout and supply SNAP_STORE_PASSWORD, SNAP_KEY_ALIAS and SNAP_KEY_PASSWORD through the local environment. Keep credentials and signing material out of source control and CI logs. Run `gradle --no-daemon :app:bundleRelease` and check the signer with `keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab` against the intended upload certificate.
+
+## Before distribution
+
+- Confirm package availability and version code in Play Console. Check the privacy policy, Data safety answers, microphone disclosure, overlay explanation and foreground service declarations against the installed build.
+- Test on a phone and a foldable. Check the launcher, tile, scrolling, rotation, fold transitions, overlay positioning, photo picker and long press.
+- Deny each permission separately. Confirm cancellation leaves no capture running. Test screenshots without controls, silent and microphone recordings, low storage, stopping from Android, restarting and playing back saved files.
+- Verify the signed bundle in internal testing before production.
