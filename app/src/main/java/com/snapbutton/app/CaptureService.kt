@@ -29,23 +29,6 @@ class CaptureService : Service() {
     private var videoFile: java.io.File? = null
     private var startingVideo = false
     private var prompt: View? = null
-    private val checkIn = object : Runnable {
-        override fun run() {
-            if (session.value != Session.ACTIVE) return
-            if (startingVideo || recorder != null || snapPending || chooser != null || prompt != null ||
-                (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
-                handler.postDelayed(this, 5000L)
-                return
-            }
-            showRemoveConfirmation(true)
-        }
-    }
-
-    private fun scheduleCheckIn() {
-        handler.removeCallbacks(checkIn)
-        handler.postDelayed(checkIn, 30 * 60 * 1000L)
-    }
-
     private lateinit var wm: WindowManager
     private lateinit var eye: ImageView
     private lateinit var buttonContainer: FrameLayout
@@ -135,7 +118,6 @@ class CaptureService : Service() {
                     showEye()
                     current = java.lang.ref.WeakReference(this)
                     session.value = Session.ACTIVE
-                    scheduleCheckIn()
                 } catch (e: RuntimeException) {
                     session.value = if (android.provider.Settings.canDrawOverlays(this)) Session.IDLE else Session.OVERLAY_REQUIRED
                     Toast.makeText(this, "Screen capture unavailable. Please restart Snap Button.", Toast.LENGTH_LONG).show()
@@ -476,7 +458,7 @@ class CaptureService : Service() {
         }
     }
 
-    private fun showRemoveConfirmation(checking: Boolean = false) {
+    private fun showRemoveConfirmation() {
         if (prompt != null) return
         hideControls()
         val box = LinearLayout(this).apply {
@@ -485,22 +467,21 @@ class CaptureService : Service() {
             background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 16f * resources.displayMetrics.density }
         }
         box.addView(TextView(this).apply {
-            text = if (checking) "Keep Snap Button on for another 30 minutes?" else "Remove Snap Button?"
+            text = "Remove Snap Button?"
             textSize = 20f
             setTextColor(Color.BLACK)
             setPadding(0, 0, 0, 10)
         })
         box.addView(Button(this).apply {
-            text = if (checking) "Continue" else "Keep"
+            text = "Keep"
             setOnClickListener {
                 runCatching { wm.removeView(box) }
                 prompt = null
                 restoreControls()
-                if (checking) scheduleCheckIn()
             }
         })
         box.addView(Button(this).apply {
-            text = if (checking) "Stop Snap Button" else "Remove"
+            text = "Remove"
             setOnClickListener { stopSelf() }
         })
         val params = WindowManager.LayoutParams(
