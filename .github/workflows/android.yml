@@ -1,7 +1,7 @@
 name: Check Snap Button release
 on:
   push:
-    branches: [ main ]
+    branches: [ main, fix/single-dog-bark ]
   workflow_dispatch:
 jobs:
   build:

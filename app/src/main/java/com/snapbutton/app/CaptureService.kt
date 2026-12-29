@@ -61,6 +61,7 @@ class CaptureService : Service() {
 
     private val changeHold = Runnable {
         longPressTriggered = true
+        stopButtonSound()
         showDesignBoard()
     }
 
@@ -106,7 +107,10 @@ class CaptureService : Service() {
                     startSession()
                     projection = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(code, data)
                     checkNotNull(projection).registerCallback(object : MediaProjection.Callback() {
-                        override fun onStop() { stopSelf() }
+                        override fun onStop() {
+                            if (current?.get() === this@CaptureService) offerRestartAfterLock()
+                            stopSelf()
+                        }
                     }, handler)
                     // Projection may grant temporary overlay access on Android 11+.
                     if (!android.provider.Settings.canDrawOverlays(this)) {
@@ -115,6 +119,7 @@ class CaptureService : Service() {
                         return START_NOT_STICKY
                     }
                     createCaptureDisplay()
+                    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(12)
                     showEye()
                     current = java.lang.ref.WeakReference(this)
                     session.value = Session.ACTIVE
@@ -126,6 +131,23 @@ class CaptureService : Service() {
             } else stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private fun offerRestartAfterLock() {
+        if (!prefs.getBoolean("resumeAfterLock", false)) return
+        if ((getSystemService(POWER_SERVICE) as PowerManager).isInteractive &&
+            !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) return
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val restart = PendingIntent.getActivity(this, 12,
+            Intent(this, ResumeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = Notification.Builder(this, "snap")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("Snap Button stopped at screen lock")
+            .setContentText("Tap to approve capture again or dismiss to leave it off.")
+            .setAutoCancel(true).setContentIntent(restart).build()
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(12, notification)
     }
 
     private fun createCaptureDisplay() {
@@ -396,12 +418,16 @@ class CaptureService : Service() {
     }
 
     private fun closeDesignBoard() {
+        stopButtonSound()
         chooser?.let { runCatching { wm.removeView(it) } }
         chooser = null
         longPressTriggered = false
     }
 
+    private val soundTimeout = Runnable { stopButtonSound() }
+
     private fun stopButtonSound() {
+        handler.removeCallbacks(soundTimeout)
         tts?.stop()
         activePlayer?.let { player ->
             runCatching { player.setOnCompletionListener(null); player.stop() }
@@ -431,13 +457,15 @@ class CaptureService : Service() {
             val soundId = resources.getIdentifier(resourceName, "raw", packageName)
             if (soundId != 0) {
                 MediaPlayer.create(this, soundId)?.let { player ->
-                    player.setPlaybackParams(player.playbackParams.setSpeed(1.75f))
+                    player.isLooping = false
                     activePlayer = player
                     player.setOnCompletionListener {
                         if (activePlayer === it) activePlayer = null
                         it.release()
                     }
+                    player.setPlaybackParams(player.playbackParams.setSpeed(1.75f))
                     player.start()
+                    handler.postDelayed(soundTimeout, if (preview) 3000L else 1800L)
                     return
                 }
             }
@@ -604,13 +632,42 @@ class CaptureService : Service() {
 
     private var snapPending = false
 
+    // Fold and rotation can change the screen size without ending consent.
+    // Reuse the authorised display and never swap out an active recorder.
+    private fun matchScreenSize(): Boolean {
+        val old = reader ?: return false
+        val display = virtualDisplay ?: return false
+        val m = resources.displayMetrics
+        if (old.width == m.widthPixels && old.height == m.heightPixels) return true
+        val next = runCatching {
+            ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 3)
+        }.getOrNull() ?: return false
+        return try {
+            next.setOnImageAvailableListener({ source ->
+                if (!snapPending) runCatching { source.acquireLatestImage()?.close() }
+            }, handler)
+            display.resize(m.widthPixels, m.heightPixels, m.densityDpi)
+            display.surface = next.surface
+            reader = next
+            old.close()
+            true
+        } catch (_: RuntimeException) {
+            next.close()
+            false
+        }
+    }
+
     private fun takeSnap() {
         if (recorder != null) {
             Toast.makeText(this, "Stop recording before taking a screenshot", Toast.LENGTH_SHORT).show()
             return
         }
-        val r = reader ?: return
         if (snapPending || startingVideo || chooser != null || prompt != null) return
+        if (!matchScreenSize()) {
+            Toast.makeText(this, "Screen size changed. Try again.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val r = reader ?: return
         snapPending = true
         runCatching { r.acquireLatestImage()?.close() }
         hideControls()

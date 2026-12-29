@@ -1,13 +1,13 @@
 # Snap Button
 
-Android screenshot and screen recording utility for Android 10 and later. Package `com.snapbutton.app`. Version 1.0 (1).
+Android screenshot and screen recording utility for Android 10 and later. Package `com.snapbutton.app`. Version 1.1 (2).
 
 ## Capture
 
 1. On first launch, Android asks for screen capture consent automatically. Cancel to review options first. Microphone audio is off by default.
 2. For later sessions, tap Start Snap Button. Approve Android's screen capture prompt. Android 11+ normally grants overlay access during capture. If prompted for overlay settings, enable Snap Button and return. Setup continues automatically.
 3. Tap the floating image for a PNG in Pictures/Screenshots. Hold it for 2.5 seconds to change its design. The video button hides both controls before recording. Reopen Snap Button or tap its Quick Settings tile to stop and save an MP4 in Movies/Snapshot.
-4. Reopen the app to stop the session. Stop before changing audio settings. After 30 minutes the app offers Continue or Stop. The check waits for capture or recording to finish.
+4. Reopen the app to stop the session. Stop before changing audio settings. Enable the optional restart notification to request fresh consent after lock. Dismiss the notification to stay off. No recording restarts automatically.
 
 ## Release build
 
@@ -18,6 +18,7 @@ For local signing, set SNAP_KEYSTORE to the absolute path of the authorised uplo
 ## Before distribution
 
 - Confirm package availability and version code in Play Console. Check the privacy policy, Data safety answers, microphone disclosure, overlay explanation and foreground service declarations against the installed build.
+- Check the skippable camera intro with sound, all TEST buttons, rapid taps, one bark, notification denial and restart after locking. Verify manual Stop leaves no restart prompt.
 - Test on a phone and a foldable. Check the launcher, tile, scrolling, rotation, fold transitions, overlay positioning, photo picker and long press.
 - Deny each permission separately. Confirm cancellation leaves no capture running. Test screenshots without controls, silent and microphone recordings, low storage, stopping from Android, restarting and playing back saved files.
 - Verify the signed bundle in internal testing before production.

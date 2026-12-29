@@ -15,7 +15,9 @@ import android.view.Gravity
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 
-class MainActivity : AppCompatActivity() {
+class ResumeActivity : MainActivity()
+
+open class MainActivity : AppCompatActivity() {
     private val requestCapture = 7001
     private val requestCustomPhoto = 7002
 
@@ -90,6 +92,30 @@ class MainActivity : AppCompatActivity() {
         action("Stop Snap Button", true) { stopService(Intent(this, CaptureService::class.java)) }
         val stop = layout.getChildAt(layout.childCount - 1)
         layout.addView(microphone)
+        val prefs = getSharedPreferences("snap_button", MODE_PRIVATE)
+        val notifications = (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+        notifications.cancel(12)
+        resumeOption = CheckBox(this).apply {
+            text = "Show a restart shortcut after screen lock"
+            setTextColor(Color.WHITE)
+            isChecked = prefs.getBoolean("resumeAfterLock", false)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("resumeAfterLock", checked).apply()
+                if (!checked) notifications.cancel(12)
+                else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7005)
+                } else if (!notifications.areNotificationsEnabled()) {
+                    isChecked = false
+                    Toast.makeText(context, "Enable notifications for the restart shortcut.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        layout.addView(resumeOption)
+        layout.addView(TextView(this).apply {
+            text = "Unlock and tap the notification to approve capture again. Dismiss it to leave Snap Button off."
+            setTextColor(Color.LTGRAY)
+        })
         awaitingStart = state?.getBoolean("awaitingStart") == true
         CaptureService.session.observe(this) { status ->
             val active = status == CaptureService.Session.ACTIVE
@@ -118,7 +144,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(ink)
             addView(frame)
         })
-        if (state == null && CaptureService.session.value != CaptureService.Session.ACTIVE && !intent.getBooleanExtra("chooseCustomPhoto", false)) showLaunchEye()
+        if (this is ResumeActivity && state == null) begin()
+        else if (state == null && CaptureService.session.value != CaptureService.Session.ACTIVE && !intent.getBooleanExtra("chooseCustomPhoto", false)) showCameraIntro()
         if (intent.getBooleanExtra("chooseCustomPhoto", false)) chooseCustomPhoto()
     }
 
@@ -127,22 +154,22 @@ class MainActivity : AppCompatActivity() {
         CaptureService.finishVideoIfRunning()
     }
 
-    private fun showLaunchEye() {
+    private fun showCameraIntro() {
         val frame = findViewById<FrameLayout>(android.R.id.content)
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             isClickable = true
-            contentDescription = "Think Atlas opening sequence"
+            contentDescription = "Dancing camera. Tap to skip."
         }
         val video = VideoView(this)
         overlay.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         var finished = false
-        fun finishEye() {
+        fun finishIntro() {
             if (finished) return
             finished = true
+            video.stopPlayback()
             overlay.animate().alpha(0f).setDuration(450).withEndAction {
-                video.stopPlayback()
                 frame.removeView(overlay)
                 val preferences = getSharedPreferences("snap_button", MODE_PRIVATE)
                 if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
@@ -154,14 +181,20 @@ class MainActivity : AppCompatActivity() {
         }
         video.setOnPreparedListener { player ->
             player.isLooping = false
-            player.setVolume(0f, 0f)
-            video.start()
+            if (!finished) {
+                player.setVolume(1f, 1f)
+                video.start()
+            }
         }
-        video.setOnCompletionListener { finishEye() }
-        video.setOnErrorListener { _, _, _ -> finishEye(); true }
-        video.setVideoURI(Uri.parse("android.resource://$packageName/${R.raw.think_atlas_closing_eye}"))
-        overlay.setOnClickListener { finishEye() }
-        overlay.postDelayed({ finishEye() }, 2200)
+        video.setOnCompletionListener { finishIntro() }
+        video.setOnErrorListener { _, _, _ -> finishIntro(); true }
+        video.setVideoURI(Uri.parse("android.resource://$packageName/${R.raw.camera_intro}"))
+        overlay.addView(Button(this).apply {
+            text = "Skip"
+            setOnClickListener { finishIntro() }
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
+        overlay.setOnClickListener { finishIntro() }
+        overlay.postDelayed({ finishIntro() }, 15000)
     }
 
     private fun chooseCustomPhoto() {
@@ -173,9 +206,14 @@ class MainActivity : AppCompatActivity() {
         startActivityForResult(intent, requestCustomPhoto)
     }
 
+    private lateinit var resumeOption: CheckBox
     private lateinit var microphone: CheckBox
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7005 && grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            resumeOption.isChecked = false
+            Toast.makeText(this, "Restart shortcut off. Notifications are required.", Toast.LENGTH_LONG).show()
+        }
         if (requestCode == 7003) {
             if (grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 microphone.isChecked = false
