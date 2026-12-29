@@ -5,7 +5,7 @@ Android screenshot and screen recording utility for Android 10 and later. Packag
 ## Capture
 
 1. Choose whether videos should include microphone audio. The default is silent.
-2. Tap Start Snap Button. Allow the overlay, return to the app and tap Start again. Review Android's capture prompt.
+2. Tap Start Snap Button. Approve Android's screen capture prompt. Android 11+ normally grants overlay access during capture. If prompted for overlay settings, enable Snap Button and return. Setup continues automatically.
 3. Tap the floating image for a PNG in Pictures/Screenshots. Hold it for 2.5 seconds to change its design. The video button starts and stops an MP4 recording in Movies/Snapshot.
 4. Reopen the app to stop the session. Stop before changing audio settings.
 

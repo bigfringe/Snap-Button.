@@ -99,7 +99,6 @@ class CaptureService : Service() {
                 engine?.setSpeechRate(1.75f)
             }
         }
-        showEye()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -115,8 +114,17 @@ class CaptureService : Service() {
                     checkNotNull(projection).registerCallback(object : MediaProjection.Callback() {
                         override fun onStop() { stopSelf() }
                     }, handler)
+                    // Projection may grant temporary overlay access on Android 11+.
+                    if (!android.provider.Settings.canDrawOverlays(this)) {
+                        session.value = Session.OVERLAY_REQUIRED
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
                     createCaptureDisplay()
+                    showEye()
+                    session.value = Session.ACTIVE
                 } catch (e: RuntimeException) {
+                    session.value = if (android.provider.Settings.canDrawOverlays(this)) Session.IDLE else Session.OVERLAY_REQUIRED
                     Toast.makeText(this, "Screen capture unavailable. Please restart Snap Button.", Toast.LENGTH_LONG).show()
                     stopSelf()
                 }
@@ -664,12 +672,8 @@ class CaptureService : Service() {
 
     private fun registerCustomPhotoReceiver() {
         val filter = IntentFilter(ACTION_CUSTOM_PHOTO_UPDATED)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(customPhotoChangedReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(customPhotoChangedReceiver, filter)
-        }
+        androidx.core.content.ContextCompat.registerReceiver(this, customPhotoChangedReceiver, filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         photoReceiverRegistered = true
     }
 
@@ -682,11 +686,15 @@ class CaptureService : Service() {
 
     private var photoReceiverRegistered = false
 
+    enum class Session { IDLE, ACTIVE, OVERLAY_REQUIRED }
+
     companion object {
+        val session = androidx.lifecycle.MutableLiveData(Session.IDLE)
         const val ACTION_CUSTOM_PHOTO_UPDATED = "com.snapbutton.app.CUSTOM_PHOTO_UPDATED"
     }
 
     override fun onDestroy() {
+        if (session.value == Session.ACTIVE) session.value = Session.IDLE
         handler.removeCallbacksAndMessages(null)
         stopVideo()
         videoButton?.let { runCatching { wm.removeView(it) } }

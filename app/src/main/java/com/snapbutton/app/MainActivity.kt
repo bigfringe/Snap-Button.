@@ -59,7 +59,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(12), 0, dp(8))
         })
         layout.addView(TextView(this).apply {
-            text = "Tap the floating button to take a screenshot. Hold it for 2.5 seconds to change its design. Screen captures can include private information. Photos and videos are saved on your device. Stop Snap Button before changing audio settings."
+            text = "Tap Start and approve screen capture. Tap the floating button for a screenshot or the video button to record. Captures may include private details and are saved on this device."
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(218, 215, 207))
@@ -85,9 +85,23 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             id = android.R.id.checkbox
         }
-        layout.addView(microphone)
         action("Start Snap Button", true) { begin() }
-        action("Stop Snap Button", false) { stopService(Intent(this, CaptureService::class.java)) }
+        val start = layout.getChildAt(layout.childCount - 1)
+        action("Stop Snap Button", true) { stopService(Intent(this, CaptureService::class.java)) }
+        val stop = layout.getChildAt(layout.childCount - 1)
+        layout.addView(microphone)
+        awaitingStart = state?.getBoolean("awaitingStart") == true
+        CaptureService.session.observe(this) { status ->
+            val active = status == CaptureService.Session.ACTIVE
+            start.visibility = if (active) android.view.View.GONE else android.view.View.VISIBLE
+            stop.visibility = if (active) android.view.View.VISIBLE else android.view.View.GONE
+            microphone.isEnabled = !active
+            if (awaitingStart) {
+                awaitingStart = false
+                if (active) moveTaskToBack(true)
+                else if (status == CaptureService.Session.OVERLAY_REQUIRED) explainOverlay()
+            }
+        }
         action("Choose a button photo", false) { chooseCustomPhoto() }
         val frame = FrameLayout(this).apply {
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -104,7 +118,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(ink)
             addView(frame)
         })
-        if (state == null && !intent.getBooleanExtra("chooseCustomPhoto", false)) showLaunchEye()
+        if (state == null && CaptureService.session.value != CaptureService.Session.ACTIVE && !intent.getBooleanExtra("chooseCustomPhoto", false)) showLaunchEye()
         if (intent.getBooleanExtra("chooseCustomPhoto", false)) chooseCustomPhoto()
     }
 
@@ -135,7 +149,8 @@ class MainActivity : AppCompatActivity() {
         video.setOnCompletionListener { finishEye() }
         video.setOnErrorListener { _, _, _ -> finishEye(); true }
         video.setVideoURI(Uri.parse("android.resource://$packageName/${R.raw.think_atlas_closing_eye}"))
-        overlay.postDelayed({ finishEye() }, 12000)
+        overlay.setOnClickListener { finishEye() }
+        overlay.postDelayed({ finishEye() }, 2200)
     }
 
     private fun chooseCustomPhoto() {
@@ -159,15 +174,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var awaitingStart = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("awaitingStart", awaitingStart)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun explainOverlay() {
+        AlertDialog.Builder(this)
+            .setTitle("Allow the floating button")
+            .setMessage("Your phone needs one extra step. In Settings, select Snap Button, allow display over other apps, then go back to continue.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open settings") { _, _ ->
+                try {
+                    startActivityForResult(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")), 7004)
+                } catch (e: ActivityNotFoundException) {
+                    Toast.makeText(this, "Open Settings and search for Display over other apps.", Toast.LENGTH_LONG).show()
+                }
+            }.show()
+    }
+
     private fun begin() {
-        if (!Settings.canDrawOverlays(this)) {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            Toast.makeText(this, "Allow display over other apps, return here, then tap Start again.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED && microphone.isChecked) {
-            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7003)
-            return
+        if (awaitingStart || CaptureService.session.value == CaptureService.Session.ACTIVE) return
+        val step = nextStep(android.os.Build.VERSION.SDK_INT, Settings.canDrawOverlays(this),
+            CaptureService.session.value == CaptureService.Session.OVERLAY_REQUIRED,
+            microphone.isChecked, checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        when (step) {
+            SetupStep.OVERLAY -> return explainOverlay()
+            SetupStep.MICROPHONE -> return requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7003)
+            SetupStep.CAPTURE -> Unit
         }
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
@@ -176,6 +212,11 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7004) {
+            if (Settings.canDrawOverlays(this)) begin()
+            else Toast.makeText(this, "Floating button is off. Tap Start to try again.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (requestCode == requestCustomPhoto && resultCode == RESULT_OK && data?.data != null) {
             val photo = data.data!!
             runCatching {
@@ -190,11 +231,13 @@ class MainActivity : AppCompatActivity() {
             moveTaskToBack(true)
         }
         if (requestCode == requestCapture && resultCode == RESULT_OK && data != null) {
+            awaitingStart = true
             startForegroundService(Intent(this, CaptureService::class.java)
                 .putExtra("useMicrophone", microphone.isChecked)
                 .putExtra("resultCode", resultCode)
                 .putExtra("captureData", data))
-            moveTaskToBack(true)
+        } else if (requestCode == requestCapture) {
+            Toast.makeText(this, "Capture cancelled. Tap Start when you're ready.", Toast.LENGTH_SHORT).show()
         }
     }
 }
