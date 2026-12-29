@@ -59,7 +59,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(12), 0, dp(8))
         })
         layout.addView(TextView(this).apply {
-            text = "Tap Start and approve screen capture. Tap the floating button for a screenshot or the video button to record. Captures may include private details and are saved on this device."
+            text = "Tap Start and approve screen capture. Tap the floating button for a screenshot or the video button to record. Reopen Snap Button to stop and save video. Captures may include private details and are saved on this device."
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(218, 215, 207))
@@ -122,6 +122,11 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("chooseCustomPhoto", false)) chooseCustomPhoto()
     }
 
+    override fun onStart() {
+        super.onStart()
+        CaptureService.finishVideoIfRunning()
+    }
+
     private fun showLaunchEye() {
         val frame = findViewById<FrameLayout>(android.R.id.content)
         val overlay = FrameLayout(this).apply {
@@ -139,6 +144,12 @@ class MainActivity : AppCompatActivity() {
             overlay.animate().alpha(0f).setDuration(450).withEndAction {
                 video.stopPlayback()
                 frame.removeView(overlay)
+                val preferences = getSharedPreferences("snap_button", MODE_PRIVATE)
+                if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                    !preferences.getBoolean("initialCaptureOffered", false)) {
+                    preferences.edit().putBoolean("initialCaptureOffered", true).apply()
+                    begin()
+                }
             }.start()
         }
         video.setOnPreparedListener { player ->

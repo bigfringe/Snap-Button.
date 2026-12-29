@@ -18,6 +18,7 @@ class SnapTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        if (CaptureService.finishVideoIfRunning()) return
         // Opening the launcher activity is the reliable Android-supported way
         // to restore the overlay and request any capture permission that Android requires.
         val intent = Intent(this, MainActivity::class.java).apply {

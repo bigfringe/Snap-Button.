@@ -27,14 +27,25 @@ class CaptureService : Service() {
     private var videoButton: ImageView? = null
     private var recorder: android.media.MediaRecorder? = null
     private var videoFile: java.io.File? = null
-    private var recordingStarted = 0L
-    private val blinkVideo = object : Runnable {
+    private var startingVideo = false
+    private var prompt: View? = null
+    private val checkIn = object : Runnable {
         override fun run() {
-            if (recorder == null) return
-            videoButton?.alpha = if (videoButton?.alpha == 1f) 0.45f else 1f
-            handler.postDelayed(this, 500)
+            if (session.value != Session.ACTIVE) return
+            if (startingVideo || recorder != null || snapPending || chooser != null || prompt != null ||
+                (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
+                handler.postDelayed(this, 5000L)
+                return
+            }
+            showRemoveConfirmation(true)
         }
     }
+
+    private fun scheduleCheckIn() {
+        handler.removeCallbacks(checkIn)
+        handler.postDelayed(checkIn, 30 * 60 * 1000L)
+    }
+
     private lateinit var wm: WindowManager
     private lateinit var eye: ImageView
     private lateinit var buttonContainer: FrameLayout
@@ -122,7 +133,9 @@ class CaptureService : Service() {
                     }
                     createCaptureDisplay()
                     showEye()
+                    current = java.lang.ref.WeakReference(this)
                     session.value = Session.ACTIVE
+                    scheduleCheckIn()
                 } catch (e: RuntimeException) {
                     session.value = if (android.provider.Settings.canDrawOverlays(this)) Session.IDLE else Session.OVERLAY_REQUIRED
                     Toast.makeText(this, "Screen capture unavailable. Please restart Snap Button.", Toast.LENGTH_LONG).show()
@@ -213,7 +226,7 @@ class CaptureService : Service() {
             clipToOutline = true
             outlineProvider = ViewOutlineProvider.BACKGROUND
             contentDescription = "Start screen recording"
-            setOnClickListener { if (!snapPending) { if (recorder == null) startVideo() else stopVideo() } }
+            setOnClickListener { startVideo() }
         }
         wm.addView(videoButton, WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -463,30 +476,72 @@ class CaptureService : Service() {
         }
     }
 
-    private fun showRemoveConfirmation() {
+    private fun showRemoveConfirmation(checking: Boolean = false) {
+        if (prompt != null) return
+        hideControls()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 28, 40, 24)
             background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 16f * resources.displayMetrics.density }
         }
         box.addView(TextView(this).apply {
-            text = "Remove Snap Button?"
+            text = if (checking) "Keep Snap Button on for another 30 minutes?" else "Remove Snap Button?"
             textSize = 20f
             setTextColor(Color.BLACK)
             setPadding(0, 0, 0, 10)
         })
-        box.addView(Button(this).apply { text = "REMOVE"; setOnClickListener { stopSelf() } })
-        box.addView(Button(this).apply { text = "KEEP"; setOnClickListener { runCatching { wm.removeView(box) } } })
+        box.addView(Button(this).apply {
+            text = if (checking) "Continue" else "Keep"
+            setOnClickListener {
+                runCatching { wm.removeView(box) }
+                prompt = null
+                restoreControls()
+                if (checking) scheduleCheckIn()
+            }
+        })
+        box.addView(Button(this).apply {
+            text = if (checking) "Stop Snap Button" else "Remove"
+            setOnClickListener { stopSelf() }
+        })
         val params = WindowManager.LayoutParams(
             (280 * resources.displayMetrics.density).toInt(), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.CENTER }
-        wm.addView(box, params)
+        try {
+            wm.addView(box, params)
+            prompt = box
+        } catch (_: RuntimeException) {
+            stopSelf()
+        }
+    }
+
+    private fun hideControls() {
+        handler.removeCallbacks(changeHold)
+        buttonContainer.visibility = View.INVISIBLE
+        videoButton?.visibility = View.INVISIBLE
     }
 
     private fun startVideo() {
+        if (recorder != null || snapPending || startingVideo || chooser != null || prompt != null) return
+        startingVideo = true
+        hideControls()
+        // Allow the compositor to remove both windows before attaching the encoder.
+        handler.postDelayed({
+            if (startingVideo) {
+                startingVideo = false
+                try {
+                    beginRecording()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Unable to start video", Toast.LENGTH_SHORT).show()
+                }
+                if (recorder == null) restoreControls()
+            }
+        }, 300L)
+    }
+
+    private fun beginRecording() {
         val display = virtualDisplay ?: run {
             Toast.makeText(this, "Open Snap Button and enable screen capture first", Toast.LENGTH_LONG).show()
             return
@@ -518,10 +573,7 @@ class CaptureService : Service() {
             display.resize(width, height, m.densityDpi)
             recorder = r
             videoFile = file
-            recordingStarted = SystemClock.elapsedRealtime()
-            videoButton?.contentDescription = "Stop screen recording"
-            videoButton?.setColorFilter(Color.RED)
-            handler.post(blinkVideo)
+
         } catch (e: Exception) {
             runCatching { display.surface = null; display.resize(m.widthPixels, m.heightPixels, m.densityDpi); display.surface = reader?.surface }
             runCatching { r.release() }
@@ -534,10 +586,6 @@ class CaptureService : Service() {
     private fun stopVideo() {
         val r = recorder ?: return
         recorder = null
-        handler.removeCallbacks(blinkVideo)
-        videoButton?.alpha = 1f
-        videoButton?.clearColorFilter()
-        videoButton?.contentDescription = "Start screen recording"
         val valid = runCatching { r.stop() }.isSuccess
         runCatching {
             val m = resources.displayMetrics
@@ -581,18 +629,24 @@ class CaptureService : Service() {
             return
         }
         val r = reader ?: return
-        if (snapPending) return
+        if (snapPending || startingVideo || chooser != null || prompt != null) return
         snapPending = true
         runCatching { r.acquireLatestImage()?.close() }
+        hideControls()
+        // Discard queued frames from before the controls disappeared.
         handler.postDelayed({
-            buttonContainer.visibility = View.INVISIBLE
-            videoButton?.visibility = View.INVISIBLE
-            handler.postDelayed({ restoreControls() }, 1200)
-            handler.postDelayed({ captureNewest(0) }, 120)
-        }, 120)
+            runCatching { r.acquireLatestImage()?.close() }
+            val display = virtualDisplay
+            runCatching {
+                display?.surface = null
+                display?.surface = r.surface
+            }
+            handler.postDelayed({ captureNewest(0) }, 80)
+        }, 160)
     }
 
     private fun restoreControls() {
+        if (startingVideo || recorder != null || prompt != null) return
         buttonContainer.visibility = View.VISIBLE
         videoButton?.visibility = View.VISIBLE
     }
@@ -689,11 +743,30 @@ class CaptureService : Service() {
     enum class Session { IDLE, ACTIVE, OVERLAY_REQUIRED }
 
     companion object {
+        private var current: java.lang.ref.WeakReference<CaptureService>? = null
+
+        // Called on the main thread by the launcher and Quick Settings tile.
+        fun finishVideoIfRunning(): Boolean {
+            val service = current?.get() ?: return false
+            if (service.startingVideo) {
+                service.startingVideo = false
+                service.restoreControls()
+                return true
+            }
+            if (service.recorder == null) return false
+            service.stopVideo()
+            service.restoreControls()
+            return true
+        }
+
         val session = androidx.lifecycle.MutableLiveData(Session.IDLE)
         const val ACTION_CUSTOM_PHOTO_UPDATED = "com.snapbutton.app.CUSTOM_PHOTO_UPDATED"
     }
 
     override fun onDestroy() {
+        current = null
+        prompt?.let { runCatching { wm.removeView(it) } }
+        prompt = null
         if (session.value == Session.ACTIVE) session.value = Session.IDLE
         handler.removeCallbacksAndMessages(null)
         stopVideo()
