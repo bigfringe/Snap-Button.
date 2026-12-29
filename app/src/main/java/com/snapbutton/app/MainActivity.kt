@@ -59,7 +59,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(12), 0, dp(8))
         })
         layout.addView(TextView(this).apply {
-            text = "Tap the floating button to take a screenshot. Hold it for 2.5 seconds to change its design."
+            text = "Tap the floating button to take a screenshot. Hold it for 2.5 seconds to change its design. Screen captures can include private information. Photos and videos are saved on your device. Stop Snap Button before changing audio settings."
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(218, 215, 207))
@@ -80,7 +80,14 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { onTap() }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
+        microphone = CheckBox(this).apply {
+            text = "Include microphone audio in screen recordings"
+            setTextColor(Color.WHITE)
+            id = android.R.id.checkbox
+        }
+        layout.addView(microphone)
         action("Start Snap Button", true) { begin() }
+        action("Stop Snap Button", false) { stopService(Intent(this, CaptureService::class.java)) }
         action("Choose a button photo", false) { chooseCustomPhoto() }
         val frame = FrameLayout(this).apply {
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -140,10 +147,16 @@ class MainActivity : AppCompatActivity() {
         startActivityForResult(intent, requestCustomPhoto)
     }
 
-    private var audioAsked = false
+    private lateinit var microphone: CheckBox
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 7003) begin()
+        if (requestCode == 7003) {
+            if (grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                microphone.isChecked = false
+                Toast.makeText(this, "Microphone off. Videos will be silent.", Toast.LENGTH_LONG).show()
+            }
+            begin()
+        }
     }
 
     private fun begin() {
@@ -152,8 +165,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Allow display over other apps, return here, then tap Start again.", Toast.LENGTH_LONG).show()
             return
         }
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED && !audioAsked) {
-            audioAsked = true
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED && microphone.isChecked) {
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7003)
             return
         }
@@ -179,6 +191,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (requestCode == requestCapture && resultCode == RESULT_OK && data != null) {
             startForegroundService(Intent(this, CaptureService::class.java)
+                .putExtra("useMicrophone", microphone.isChecked)
                 .putExtra("resultCode", resultCode)
                 .putExtra("captureData", data))
             moveTaskToBack(true)

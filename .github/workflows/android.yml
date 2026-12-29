@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Check Snap Button release
 on:
   push:
     branches: [ main ]
@@ -14,9 +14,10 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
-      - run: gradle assembleDebug
+          gradle-version: '8.11.1'
+      - run: gradle :app:bundleRelease :app:testReleaseUnitTest :app:lintRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: Snap-Button-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Snap-Button-unsigned-release
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

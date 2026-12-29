@@ -74,12 +74,17 @@ class CaptureService : Service() {
         super.onCreate()
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("snap", "Snap Button", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    private var useMicrophone = false
+
+    private fun startSession() {
         val notification = Notification.Builder(this, "snap")
             .setContentTitle("Snap Button is active")
             .setContentText("Tap to capture. Hold for 2.5 seconds to change the button.")
             .setSmallIcon(android.R.drawable.ic_menu_camera).build()
         if (Build.VERSION.SDK_INT >= 29) {
-            val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val mic = useMicrophone && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
             val types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                 (if (mic && Build.VERSION.SDK_INT >= 30) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
             startForeground(11, notification, types)
@@ -102,13 +107,20 @@ class CaptureService : Service() {
             val code = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
             val data = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("captureData", Intent::class.java)
             else @Suppress("DEPRECATION") intent?.getParcelableExtra("captureData")
-            if (data != null) {
-                projection = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(code, data)
-                projection?.registerCallback(object : MediaProjection.Callback() {
-                    override fun onStop() { stopSelf() }
-                }, handler)
-                createCaptureDisplay()
-            }
+            if (data != null && code == Activity.RESULT_OK) {
+                useMicrophone = intent?.getBooleanExtra("useMicrophone", false) == true
+                try {
+                    startSession()
+                    projection = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(code, data)
+                    checkNotNull(projection).registerCallback(object : MediaProjection.Callback() {
+                        override fun onStop() { stopSelf() }
+                    }, handler)
+                    createCaptureDisplay()
+                } catch (e: RuntimeException) {
+                    Toast.makeText(this, "Screen capture unavailable. Please restart Snap Button.", Toast.LENGTH_LONG).show()
+                    stopSelf()
+                }
+            } else stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -478,7 +490,7 @@ class CaptureService : Service() {
         val file = java.io.File.createTempFile("snap_video_", ".mp4", cacheDir)
         val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this) else @Suppress("DEPRECATION") android.media.MediaRecorder()
         try {
-            val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val mic = useMicrophone && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
             if (mic) r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
             r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
             r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
@@ -599,12 +611,26 @@ class CaptureService : Service() {
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Screenshots")
         }
-        contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)?.let { uri ->
-            contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            if (selectedDesign != 8) cameraSound.play(MediaActionSound.SHUTTER_CLICK)
+        values.put(MediaStore.Images.Media.IS_PENDING, 1)
+        var pending: Uri? = null
+        try {
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw java.io.IOException("Cannot create screenshot")
+            pending = uri
+            val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("Cannot open screenshot")
+            out.use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            check(contentResolver.update(uri, ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }, null, null) == 1)
+            pending = null
+            if (selectedDesign != 8) runCatching { cameraSound.play(MediaActionSound.SHUTTER_CLICK) }
             Toast.makeText(this, "Screenshot saved", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            pending?.let { runCatching { contentResolver.delete(it, null, null) } }
+            Toast.makeText(this, "Screenshot could not be saved", Toast.LENGTH_LONG).show()
+        } finally {
+            bitmap.recycle()
         }
-        bitmap.recycle()
     }
 
     private fun openCustomPhotoPicker() {
